@@ -1,0 +1,139 @@
+# em-field-cuda
+
+GPU-accelerated 2D electric field and potential solver in CUDA C++.
+Place point charges anywhere and the GPU computes **E** and **V** at every point of an
+N×N grid, with one CUDA thread per grid point. The result is checked against a
+double-precision CPU reference and plotted in Python.
+
+![dipole](docs/dipole.png)
+
+## The physics
+
+In normalised units (k = 1/4πε₀ = 1), a point charge q at displacement **r** gives
+
+- **E** = q · **r** / |r|³  (vector form of Coulomb's law)
+- V = q / |r|
+
+and for many charges, superposition: **E**_total = Σ **E**ᵢ, V_total = Σ Vᵢ.
+
+Two numerical details:
+
+- **Softening:** |r|² is replaced by |r|² + ε² (ε² = 1e-4), so grid points that land on a
+  charge stay finite.
+- **Normalised units:** k ≈ 8.99×10⁹ multiplied by tiny SI charges loses precision in
+  `float`, so we compute with k = 1 and scale afterwards.
+
+## Why it suits a GPU
+
+Each grid point only needs the charge list and its own coordinates, and no point depends on
+any other. That makes it *embarrassingly parallel*. The kernel launches a 2D grid of
+16×16-thread blocks covering the N×N domain:
+
+```
+col = blockIdx.x * blockDim.x + threadIdx.x
+row = blockIdx.y * blockDim.y + threadIdx.y
+if (row >= N || col >= N) return;     // the grid is rounded up to whole blocks
+```
+
+The charges sit in `__constant__` memory. All threads in a warp read the same charge at
+the same loop step, so that read is broadcast to all 32 threads at once.
+
+## Build and run (Windows, Dell Precision 5540 / Quadro T2000)
+
+Requirements: Visual Studio 2022 (workload *Desktop development with C++*), CUDA Toolkit
+12.x and Python with `numpy` and `matplotlib`.
+
+From **x64 Native Tools Command Prompt / Developer PowerShell for VS 2022**, in the repo root:
+
+```powershell
+nvcc -O3 -arch=sm_75 -o field.exe src\field.cu      # sm_75 = Turing (T2000, T4)
+mkdir out
+.\field.exe 1024 charges\dipole.txt                  # compute + verify vs CPU
+python scripts\plot_field.py out\field.bin           # -> out\field.png
+.\field.exe 2048 --random 512                        # stress test
+.\scripts\bench.ps1                                  # full CPU vs GPU table -> results\
+```
+
+Expected output shape:
+
+```
+GPU: Quadro T2000  (16 SMs)
+Grid: 1024 x 1024 = 1048576 points, 2 charges
+Launch: 64 x 64 blocks of 16 x 16 threads
+GPU kernel        :     x.xxx ms
+GPU incl. copy    :     x.xxx ms
+CPU (1 core, f64) :   xxx.xxx ms
+Speed-up (kernel) :     xxx.x x
+Max error vs CPU  :  x.xxe-07  (relative to max |E|) PASS
+```
+
+Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The domain is
+[-2, 2] × [-2, 2].
+
+## Results
+
+| Device | N | Charges | CPU (ms) | GPU kernel (ms) | Speed-up |
+|---|---|---|---|---|---|
+| Quadro T2000 (laptop) | | | | | |
+| Tesla T4 (AWS g4dn) | | | | | |
+
+*Fill in from `results/*.csv`.*
+
+## Notes on the benchmark
+
+- The CPU reference is single-threaded and runs in double precision, so it measures
+  correctness first and serves as a speed baseline second. A multithreaded or SIMD CPU
+  version would narrow the gap.
+- "GPU incl. copy" adds the device→host copy of three N×N float arrays. With only 2
+  charges the copy can cost more than the kernel itself. That comparison shows when a
+  GPU is and isn't worth using.
+
+## What I learned
+
+- **Block size matters once the kernel is compute-bound (Quadro T2000, `N=1024`):**
+  I tested block sizes of 8×8, 16×16 and 32×32 at N=1024. With 2 charges all three took
+  about 0.22 ms, so block size made no difference. Scaling supports a large fixed cost at
+  that size: in the 2-charge sweep for N = 256, 512, 1024, 2048, kernel times were 0.072,
+  0.111, 0.207 and 0.561 ms—each step has 4× more data, yet time grew only 1.5×, 1.9× and
+  2.7×. At N=2048 the kernel writes ~50 MB in 0.56 ms (~90 GB/s, close to the T2000's
+  ~128 GB/s), while at N=1024 it reaches only ~63 GB/s. Note that the `GPU kernel` timer
+  in `src/field.cu` starts before `cudaMemcpyToSymbol`, so it includes the charge upload
+  plus launch overhead (negligible at 512 charges, not at 2). With 512 charges, 8×8 took
+  16.81 ms, 16×16 took 10.90 ms and 32×32 took 10.58 ms. I don't know yet why 8×8 was
+  slower. To find out I would test a 32×2 block (same 64 threads, full-width warp) and
+  profile with Nsight Compute (`ncu`) to compare achieved occupancy (in theory 8×8 can
+  fill a Turing SM: 16 blocks × 2 warps = 32 warps, so the question is whether it does in
+  practice), warp stall reasons, and issue-slot utilisation.
+- **Missing bounds guards fail silently—use `compute-sanitizer` and a tight tolerance:**
+  For N=1000 with 16x16 blocks, CUDA launches 63 blocks per side, which
+  is 1008 threads per side instead of 1000. Without the guard
+  `if (row >= N || col >= N) return;`, the extra threads in the extra
+  columns compute the field at points outside the domain and write into the
+  start of the next row (since `idx = row * 1000 + col` wraps around
+  in-bounds), overwriting real values—that is where the `6.24e-05` error
+  comes from. The extra threads in the extra rows write past the end of the
+  4,000,000-byte allocation (out of bounds). The error went from `2.98e-07`
+  to `6.24e-05`, but the program still passed with exit code `0` (because
+  the old threshold was `1e-3`). Rebuilding the no-guard version with the
+  tighter `1e-5` threshold now catches the bug and exits with code `2`.
+  This did not show up at N=1024 because 1024 is an exact multiple of 16
+  (`64 × 16 = 1024`), so there were no extra threads. `compute-sanitizer`
+  reported 1,537 errors, but it can only see out-of-bounds / invalid memory
+  accesses (not in-bounds overwrites caused by row wrap-around). So to test
+  a kernel I need both `compute-sanitizer` (memory safety) and a reference
+  correctness check with a tight tolerance (`1e-5` in `src/field.cu`) on
+  non-multiple-of-block-size `N`.
+- **Copy time dominates small workloads:**
+  For `N=1024` with 2 charges, the kernel itself runs in **~0.20 ms**, but
+  `GPU incl. copy` takes **~4.1–4.7 ms** (>20× longer)—almost all spent copying `Ex`,
+  `Ey`, and `V` back from device to host. The GPU only wins once compute per element
+  amortizes the transfer.
+
+## Roadmap
+
+- [x] Field + potential kernel, CPU verification, plots, benchmark
+- [ ] Shared-memory tiling of charges (for > 4096 charges, beyond constant memory)
+- [ ] Profile with Nsight Compute: compute-bound or memory-bound?
+- [ ] Moving charges, animated (CUDA–OpenGL interop for live display)
+- [ ] Run on a Terraform-provisioned AWS T4 and compare
+- [ ] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT

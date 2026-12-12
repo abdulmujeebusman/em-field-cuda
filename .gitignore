@@ -1,0 +1,7 @@
+out/
+*.exe
+*.exp
+*.lib
+*.obj
+*.pdb
+__pycache__/
