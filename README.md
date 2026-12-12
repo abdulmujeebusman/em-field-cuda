@@ -139,10 +139,14 @@ kernel benchmarked against cuFFT (`src/dft_gpu.cu`). All runs use a 1-second win
 
 ```powershell
 cl /nologo /O2 /EHsc /Fe:dft_cpu.exe src\dft_cpu.cpp
+.\dft_cpu.exe 1000 --out out\dft_cpu_1000.txt
+python scripts\plot_spectrum.py out\dft_cpu_1000.txt   # numpy cross-check -> out\spectrum.png
 nvcc -O3 -arch=sm_75 -o dft_gpu.exe src\dft_gpu.cu -lcufft
 .\dft_gpu.exe 65536
 .\dft_cpu.exe 1000 --f1 50.5       # spectral leakage test
 ```
+
+Full benchmark numbers are saved in [results/dft_bench_T2000.csv](results/dft_bench_T2000.csv).
 
 ### Benchmark (after hoisting `w = 2.0f / N` and `#pragma unroll 4`)
 

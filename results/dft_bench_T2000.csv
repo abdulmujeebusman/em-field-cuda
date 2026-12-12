@@ -1,0 +1,5 @@
+device,N,cpu_dft_f64_ms,numpy_rfft_f32_ms,gpu_dft_orig_ms,gpu_dft_hoist_ms,gpu_dft_hoist_unroll4_ms,cufft_f32_ms,max_abs_diff_vs_cufft
+Quadro T2000,1000,12.5088,0.0178,0.2973,0.0771,0.0415,0.0073,5.36e-07
+Quadro T2000,4096,218.0399,0.0439,1.2052,0.3120,0.1617,0.0087,2.84e-07
+Quadro T2000,16384,3460.0417,0.3841,5.7134,2.8642,1.7818,0.0121,6.54e-07
+Quadro T2000,65536,,1.6205,48.7670,33.4186,32.0423,0.0301,5.69e-06
