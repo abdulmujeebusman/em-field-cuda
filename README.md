@@ -129,6 +129,53 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
   `Ey`, and `V` back from device to host. The GPU only wins once compute per element
   amortizes the transfer.
 
+## Part 2: Spectrum analyser (DFT vs. cuFFT)
+
+Added a double-precision CPU DFT baseline (`src/dft_cpu.cpp`) and a hand-written CUDA DFT
+kernel benchmarked against cuFFT (`src/dft_gpu.cu`). All runs use a 1-second window of
+`sin(2π·50t) + 0.5·sin(2π·120t)` on the **Quadro T2000**.
+
+### Build and run
+
+```powershell
+cl /nologo /O2 /EHsc /Fe:dft_cpu.exe src\dft_cpu.cpp
+nvcc -O3 -arch=sm_75 -o dft_gpu.exe src\dft_gpu.cu -lcufft
+.\dft_gpu.exe 65536
+.\dft_cpu.exe 1000 --f1 50.5       # spectral leakage test
+```
+
+### Benchmark (after hoisting `w = 2.0f / N` and `#pragma unroll 4`)
+
+| `N` | CPU DFT (f64, `O(N²)`) | `numpy.fft.rfft` (f32, `O(N log N)`) | My GPU DFT (f32, `O(N²)`) | cuFFT (f32, `O(N log N)`) | `max \|mine - cuFFT\|` |
+|---:|---:|---:|---:|---:|---:|
+| 1000 | 12.51 ms | 0.0178 ms | 0.0415 ms | 0.0073 ms | `5.36e-07` |
+| 4096 | 218.04 ms | 0.0439 ms | 0.1617 ms | 0.0087 ms | `2.84e-07` |
+| 16384 | 3460.04 ms | 0.3841 ms | 1.7818 ms | 0.0121 ms | `6.54e-07` |
+| 65536 | *(skipped, ~55 s)* | 1.6205 ms | 32.0423 ms | 0.0301 ms | `5.69e-06` |
+
+- Every `N` recovered `50.00 Hz` at `1.0000` and `120.00 Hz` at `0.5000`.
+- The CPU DFT matched `numpy.fft.rfft` to `9.99e-16` at `N=1000` and scaled as `O(N²)`
+  (`17.4×` from `1000 → 4096`, `15.9×` from `4096 → 16384`).
+- A fair `O(N log N)` comparison is `cuFFT` vs. `numpy.fft.rfft`: **2.4×** at `N=1000`,
+  **5.0×** at `N=4096`, **31.7×** at `N=16384`, and **53.8×** at `N=65536` (device-only
+  timing, excluding host↔device copies).
+
+### What I learned (Part 2)
+
+- **Hoisting division beats unrolling:** Replacing `sincospif(2.0f * kn / N, ...)` with
+  `const float w = 2.0f / N;` + `sincospif(w * kn, ...)` gave **3.86×** at `N=1000`
+  (`0.2973 → 0.0771 ms`) and **1.46×** at `N=65536` (`48.77 → 33.42 ms`). Adding
+  `#pragma unroll 4` gave an extra **1.86×** at `N=1000` (`0.0415 ms`, **7.16×** total)
+  but only **1.04×** at `N=65536` (`32.04 ms`), where the GPU is already saturated on
+  `sincospif` throughput.
+- **Spectral leakage (`50.5 Hz` at `N=1000`):** Because 50.5 cycles do not fit an integer
+  number of times in a 1-second window, energy leaked across **44–56 Hz** and split the
+  peak into `50.00 Hz` (`0.6397`) and `51.00 Hz` (`0.6336`), both near `2/π ≈ 0.6366`,
+  while `120.00 Hz` stayed exact at `0.5000`.
+- **cuFFT beats a naive GPU DFT by >1,000× at `N=65536`:** Even after optimizing the
+  inner loop, `O(N²)` loses decisively to `O(N log N)` once `N` grows (`32.04 ms` vs.
+  `0.0301 ms`).
+
 ## Roadmap
 
 - [x] Field + potential kernel, CPU verification, plots, benchmark
@@ -136,4 +183,4 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
 - [ ] Profile with Nsight Compute: compute-bound or memory-bound?
 - [ ] Moving charges, animated (CUDA–OpenGL interop for live display)
 - [ ] Run on a Terraform-provisioned AWS T4 and compare
-- [ ] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT
+- [x] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT
