@@ -1,0 +1,2 @@
+clocks.current.sm [MHz], clocks.max.sm [MHz], power.draw [W], temperature.gpu
+1200 MHz, 2100 MHz, 10.35 W, 52

@@ -132,20 +132,22 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
 
 ### Nsight Compute profiling & shared-memory tiling
 
-Raw profiler outputs are saved under [results/profiles/](results/profiles/).
+Raw profiler outputs, the charge sweep, the clock log, and the block-shape run are
+saved under [results/profiles/](results/profiles/).
 
-- **Memory-bound vs. compute-bound (`N=2048`, `16×16`, `1.61 GHz` locked clock):**
-  - **2 charges (`prof_k2.txt`):** `491.90 µs`, **90.52% of DRAM peak** vs. **39.18% Compute (SM)** — strongly memory-bound.
-  - **512 charges (`prof_k512.txt`):** `31.85 ms`, **79.41% Compute (SM)** vs. **1.43% of DRAM peak** — strongly compute-bound. Because DRAM sits at 1.4% while compute is at 79%, faster memory access would barely move runtime; only reducing compute work helps. *(Testing `rsqrtf` in place of `1 / sqrt` gave `10.85 ms` vs. `10.86 ms` on `N=1024`, so `1 / sqrt` was kept.)*
-- **Why `ncu` was 1.35× faster than the plain benchmark:**
-  During a plain `field.exe 2048 --random 512` run (`43.16 ms`), `nvidia-smi` measured the SM clock at **1200 MHz** (10.35 W, 52 °C), whereas `ncu` locked it to **1610 MHz** (`31.85 ms`) — `1610 / 1200 = 1.34×`, matching `43.16 / 31.85 = 1.35×`.
-- **Why `8×8` was slower under `__constant__` memory (`N=1024`, 512 charges):**
-  - `16×16` (`prof_16*.txt`): `7.99 ms`, `79.42%` Compute, `27.89` active warps/SM (`87.15%` occupancy), `8.75` warp cycles per issued instruction.
-  - `8×8` (`prof_8*.txt`): `11.44 ms` (`1.43×` slower), `62.02%` Compute, `25.55` active warps/SM (`79.85%` occupancy), `9.96` warp cycles per issued instruction.
-  - Both ran the same executed instruction count (`627.27M` vs. `627.26M`), but `8×8` issued **+95.1M extra instructions** (`654.5M → 749.6M`), **`imc_miss` (constant-cache miss) jumped 9.6× (`0.43 → 4.13`)**, and `math_pipe_throttle` + `not_selected` dropped (`1.61 → 0.54`, `2.58 → 1.10`).
-  - In an interleaved charge-count sweep (`K = 16..2048`), `8×8 ÷ 16×16` was `0.93×` at `K=16` and `1.52×–1.56×` across `K = 64..1024`.
-- **Shared-memory tiling fix (`TILE_CHARGES = 256`):**
-  Moving charges from `__constant__` to global memory + `__shared__ Charge s_charges[256]` in `src/field.cu` eliminated the `8×8` slowdown at `1860 MHz` (`10.86 ms → 6.91 ms`, matching `16×16` at `6.90 ms`), removed the `4096`-charge limit (verified up to `K=8192`), and passed `compute-sanitizer` with `0` errors.
+- **Memory-bound vs. compute-bound (`N=2048`, `16×16`, `1.61 GHz` locked clock — established):**
+  - **2 charges (`prof_k2.txt`):** `491.90 µs`, **90.52% of DRAM peak** vs. **39.18% Compute (SM)** — memory-bound.
+  - **512 charges (`prof_k512.txt`):** `31.85 ms`, **79.41% Compute (SM)** vs. **1.43% of DRAM peak** — compute-bound. Because DRAM sits at 1.4% while compute is at 79%, faster memory access would barely move runtime; gains require reducing arithmetic work. *(Testing `rsqrtf` in place of `1 / sqrt` gave `10.85 ms` vs. `10.86 ms` at `N=1024`, so `1 / sqrt` was kept.)*
+- **Clock throttling explains benchmark vs. `ncu` speed (established):**
+  - At `K=512`, `16×16` took `10.88 ms` at **1200 MHz** vs. `7.00 ms` at **1860 MHz** — a **1.55×** time ratio matching the **1.55×** SM clock ratio, independently confirming the kernel is compute-bound.
+  - During a plain `2048 --random 512` run (`43.16 ms`), `nvidia-smi` recorded **1200 MHz** (`10.35 W`, `52 °C`), whereas `ncu` locked **1610 MHz** (`31.85 ms`; `1610 / 1200 = 1.34×` vs. `43.16 / 31.85 = 1.35×`). Because unlocked clock swings (`1.55×`) are as large as kernel differences (`1.5×`), comparisons between variants must use `ncu`'s locked clocks.
+- **Why `8×8` was slower under `__constant__` memory (`N=1024`, 512 charges — established vs. open):**
+  - **Established (`prof_16*.txt`, `prof_8*.txt`):** `8×8` took `11.44 ms` vs. `7.99 ms` for `16×16` (`1.43×` slower). Achieved warps/SM dropped `27.89 → 25.55` (`87.15% → 79.85%`), cycles per issued instruction rose `8.75 → 9.96`, executed instructions were identical (`627.27M` vs. `627.26M`), issued instructions rose **+95.1M** (`654.5M → 749.6M`), **`imc_miss` (constant-cache miss) jumped 9.6× (`0.43 → 4.13`)**, and `math_pipe_throttle` + `not_selected` fell (`1.61 → 0.54`, `2.58 → 1.10`).
+  - **Established (charge sweep, `sweep_k_T2000.txt`):** At matched clocks, the `8×8 ÷ 16×16` penalty was **flat at `1.50×–1.56×`** from `K=64` (768 B) through `K=1024` (12 KB), contradicting a simple cache-capacity overflow model (`K=16` at `0.3–0.5 ms` was overhead/jitter noise).
+  - **Established (block-shape test under `ncu`, `shape_T2000.txt`):** Under `__constant__` memory, all three **64-thread** shapes were slow (`8×8`: `11.33 ms`, `16×4`: `11.10 ms`, `32×2`: `11.52 ms`; `77–78%` occupancy), while all three **256-thread** shapes were fast (`8×32`: `7.99 ms`, `16×16`: `7.98 ms`, `32×8`: `7.98 ms`; `87–89%` occupancy). **64 threads/block**, not 8-wide warps, triggered the slowdown.
+  - **Open question:** Why 64-thread blocks reading `__constant__` memory incur higher `imc_miss` stalls and extra issued instructions than 256-thread blocks is still unknown.
+- **Shared-memory tiling fix (`TILE_CHARGES = 256` — established):**
+  Moving charges from `__constant__` to global memory + `__shared__ Charge s_charges[256]` in `src/field.cu` eliminated the 64-thread slowdown (`shape_T2000.txt`: `8×8` = `7.90 ms` at `99.32%` occupancy vs. `16×16` = `7.87 ms` at `99.43%` occupancy), removed the `4096`-charge limit (verified at `K=8192`), and passed `compute-sanitizer` with `0` errors.
 
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 

@@ -162,6 +162,7 @@ int main(int argc, char** argv)
     const char* charge_file = nullptr;
     const char* out_path = "out/field.bin";
     int random_k = 0;
+    int bx = 16, by = 16;
     bool bench = false, run_cpu = true;
 
     for (int i = 1; i < argc; i++) {
@@ -169,6 +170,8 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--no-cpu")) run_cpu = false;
         else if (!strcmp(argv[i], "--random") && i + 1 < argc) random_k = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
+        else if (!strcmp(argv[i], "--bx") && i + 1 < argc) bx = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--by") && i + 1 < argc) by = atoi(argv[++i]);
         else if (argv[i][0] >= '0' && argv[i][0] <= '9') N = atoi(argv[i]);
         else charge_file = argv[i];
     }
@@ -198,8 +201,7 @@ int main(int argc, char** argv)
     CUDA_CHECK(cudaMalloc(&d_V,  bytes));
     CUDA_CHECK(cudaMalloc(&d_charges, nc * sizeof(Charge)));
 
-    // 16 x 16 = 256 threads per block; enough blocks to cover N x N.
-    dim3 block(16, 16);
+    dim3 block(bx, by);
     dim3 grid((N + block.x - 1) / block.x, (N + block.y - 1) / block.y);
 
     // Warm-up launch: the first launch pays one-off driver/JIT costs that
