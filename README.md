@@ -208,6 +208,37 @@ nvcc -O3 -arch=sm_75 -o field_live.exe src\field_live.cu -lopengl32 -luser32 -lg
   (`8.98 ms` CUDA) at 256 charges (E-Direction + LIC), and `0` errors under
   `compute-sanitizer --tool memcheck`.
 
+#### Flagship Studio edition (`src/field_studio.cu`)
+
+[src/field_studio.cu](src/field_studio.cu) unites Part 1 and Part 2 in one live widescreen
+studio (still zero external libraries beyond Windows SDK + CUDA + `cuFFT`):
+
+```powershell
+nvcc -O3 -arch=sm_75 -o field_studio.exe src\field_studio.cu -lcufft -lopengl32 -luser32 -lgdi32
+.\field_studio.exe
+```
+
+- **Magnetized plasma physics (`Boris Pusher`):** Shared-memory tiled symplectic Boris
+  integrator for $\mathbf{F} = q(\mathbf{E} + \mathbf{v} \times \mathbf{B}_z)$ (`-`/`=`
+  or toolbar `B-`/`B+`), enabling cyclotron spirals and $\mathbf{E}\times\mathbf{B}$ Hall
+  drift across a parallel-plate capacitor.
+- **16,384 GPU flux-tracer sparks + 4 HDR modes (`1`–`4`):** RK2 bilinear flux sparks
+  splatting into an HDR phosphor persistence buffer with ACES tonemapping, bilinear LIC,
+  **3D Illuminated Potential Relief** (analytical normals from $\nabla V = -\mathbf{E}$),
+  and vector phase + Maxwell energy density.
+- **Live Virtual Probe Antenna + GPU `cuFFT` dock (`Tab`, `Alt+Click`, `W`):** Samples
+  $(E_x(t), E_y(t), V(t))$ at a draggable probe, plots a dual-channel oscilloscope, and
+  runs a live 512-point `cufftExecR2C` spectrum every frame with an interactive **Hann vs.
+  Rectangular window** toggle (`W`) to observe spectral leakage live.
+- **Camera & UI:** Aspect-correct widescreen view, cursor-centered scroll zoom, middle-drag
+  pan (`0` reset), clickable top toolbar, and 7 presets (*Binary Dipole*, *Quadrupole*,
+  *$\mathbf{E}\times\mathbf{B}$ Hall Capacitor*, *Cyclotron Bottle*, *Rutherford Beam*,
+  *128 Plasma Vortex*, *512 Galaxy Merger*).
+- **Verified on Quadro T2000 (`1120×820`):** `120.3 FPS` (`1.24 ms` CUDA) on Binary Dipole
+  (Flux+V), `86.8 FPS` (`4.98 ms`) on $\mathbf{E}\times\mathbf{B}$ Capacitor (LIC),
+  `124.0 FPS` (`1.38 ms`) on Rutherford Beam (3D Relief), `38.6 FPS` (`17.75 ms`) on 512
+  Galaxy Merger, and `0` errors under `compute-sanitizer --tool memcheck`.
+
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
 Added a double-precision CPU DFT baseline (`src/dft_cpu.cpp`) and a hand-written CUDA DFT
