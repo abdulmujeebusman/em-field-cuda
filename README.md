@@ -56,7 +56,7 @@ stalls; the cause isn't understood.
 ## Build and run (Windows, Dell Precision 5540 / Quadro T2000)
 
 Requirements: Visual Studio 2022 (workload *Desktop development with C++*), CUDA Toolkit
-12.x and Python with `numpy` and `matplotlib`.
+12.x+ (tested on 13.5) and Python with `numpy` and `matplotlib`.
 
 From **x64 Native Tools Command Prompt / Developer PowerShell for VS 2022**, in the repo root:
 
@@ -69,17 +69,18 @@ python scripts\plot_field.py out\field.bin           # -> out\field.png
 .\scripts\bench.ps1                                  # full CPU vs GPU table -> results\
 ```
 
-Expected output shape:
+Sample output (`.\field.exe 1024 charges\dipole.txt`):
 
 ```
 GPU: Quadro T2000  (16 SMs)
 Grid: 1024 x 1024 = 1048576 points, 2 charges
 Launch: 64 x 64 blocks of 16 x 16 threads
-GPU kernel        :     x.xxx ms
-GPU incl. copy    :     x.xxx ms
-CPU (1 core, f64) :   xxx.xxx ms
-Speed-up (kernel) :     xxx.x x
-Max error vs CPU  :  x.xxe-07  (relative to max |E|) PASS
+GPU kernel        :     0.166 ms
+GPU incl. copy    :     3.837 ms
+CPU (1 core, f64) :    17.544 ms
+Speed-up (kernel) :     105.5x
+Max error vs CPU  :  2.72e-07  (relative to max |E|) PASS
+Wrote out/field.bin
 ```
 
 Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The domain is
@@ -104,7 +105,6 @@ Measured with the shared-memory tiled kernel (`src/field.cu`) from
 | Quadro T2000 (laptop) | 512 | 512 | 558.159 | 2.722 | 205.1× | `5.51e-07` |
 | Quadro T2000 (laptop) | 1024 | 512 | 2357.672 | 10.709 | 220.2× | `6.66e-07` |
 | Quadro T2000 (laptop) | 2048 | 512 | 9094.437 | 42.538 | 213.8× | `6.69e-07` |
-| Tesla T4 (AWS g4dn) | | | | | | |
 
 ## Notes on the benchmark
 
@@ -219,25 +219,25 @@ nvcc -O3 -arch=sm_75 -o field_studio.exe src\field_studio.cu -lcufft -lopengl32 
 ```
 
 - **Magnetized plasma physics (`Boris Pusher`):** Shared-memory tiled symplectic Boris
-  integrator for $\mathbf{F} = q(\mathbf{E} + \mathbf{v} \times \mathbf{B}_z)$ (`-`/`=`
-  or toolbar `B-`/`B+`), enabling cyclotron spirals and $\mathbf{E}\times\mathbf{B}$ Hall
-  drift across a parallel-plate capacitor.
+  integrator for **F** = q(**E** + **v** × **B**z) (`-`/`=` or toolbar `B-`/`B+`),
+  enabling cyclotron spirals and **E** × **B** Hall drift across a parallel-plate
+  capacitor.
 - **16,384 GPU flux-tracer sparks + 4 HDR modes (`1`–`4`):** RK2 bilinear flux sparks
   splatting into an HDR phosphor persistence buffer with ACES tonemapping, bilinear LIC,
-  **3D Illuminated Potential Relief** (analytical normals from $\nabla V = -\mathbf{E}$),
-  and vector phase + Maxwell energy density.
+  **3D Illuminated Potential Relief** (analytical normals from ∇V = −**E**), and vector
+  phase + Maxwell energy density.
 - **Live Virtual Probe Antenna + GPU `cuFFT` dock (`Tab`, `Alt+Click`, `W`):** Samples
-  $(E_x(t), E_y(t), V(t))$ at a draggable probe, plots a dual-channel oscilloscope, and
+  `(Ex(t), Ey(t), V(t))` at a draggable probe, plots a dual-channel oscilloscope, and
   runs a live 512-point `cufftExecR2C` spectrum every frame with an interactive **Hann vs.
   Rectangular window** toggle (`W`) to observe spectral leakage live.
 - **Camera & UI:** Aspect-correct widescreen view, cursor-centered scroll zoom, middle-drag
   pan (`0` reset), clickable top toolbar, and 7 presets (*Binary Dipole*, *Quadrupole*,
-  *$\mathbf{E}\times\mathbf{B}$ Hall Capacitor*, *Cyclotron Bottle*, *Rutherford Beam*,
-  *128 Plasma Vortex*, *512 Galaxy Merger*).
+  *E×B Hall Capacitor*, *Cyclotron Bottle*, *Rutherford Beam*, *128 Plasma Vortex*,
+  *512 Galaxy Merger*).
 - **Verified on Quadro T2000 (`1120×820`):** `120.3 FPS` (`1.24 ms` CUDA) on Binary Dipole
-  (Flux+V), `86.8 FPS` (`4.98 ms`) on $\mathbf{E}\times\mathbf{B}$ Capacitor (LIC),
-  `124.0 FPS` (`1.38 ms`) on Rutherford Beam (3D Relief), `38.6 FPS` (`17.75 ms`) on 512
-  Galaxy Merger, and `0` errors under `compute-sanitizer --tool memcheck`.
+  (Flux+V), `86.8 FPS` (`4.98 ms`) on E×B Capacitor (LIC), `124.0 FPS` (`1.38 ms`) on
+  Rutherford Beam (3D Relief), `38.6 FPS` (`17.75 ms`) on 512 Galaxy Merger, and `0`
+  errors under `compute-sanitizer --tool memcheck`.
 
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
