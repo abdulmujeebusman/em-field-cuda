@@ -7,3 +7,9 @@ out/
 __pycache__/
 .venv/
 pyrefly.toml
+.terraform/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
