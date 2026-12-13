@@ -88,23 +88,24 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
 
 ## Results
 
-Measured with the shared-memory tiled kernel (`src/field.cu`) from
-[results/bench_DESKTOP-KP129QL.csv](results/bench_DESKTOP-KP129QL.csv):
+Measured with the shared-memory tiled kernel (`src/field.cu`) on the laptop **Quadro T2000**
+(16 SMs, [results/bench_DESKTOP-KP129QL.csv](results/bench_DESKTOP-KP129QL.csv)) and a cloud
+**Tesla T4** (40 SMs, [results/bench_T4.csv](results/bench_T4.csv)), both Turing `sm_75`:
 
-| Device | N | Charges | CPU (ms) | GPU kernel (ms) | Speed-up | Max rel. err |
-|---|---:|---:|---:|---:|---:|---:|
-| Quadro T2000 (laptop) | 256 | 2 | 0.971 | 0.029 | 33.6× | `1.56e-07` |
-| Quadro T2000 (laptop) | 512 | 2 | 5.444 | 0.076 | 71.8× | `2.74e-07` |
-| Quadro T2000 (laptop) | 1024 | 2 | 16.334 | 0.193 | 84.8× | `3.01e-07` |
-| Quadro T2000 (laptop) | 2048 | 2 | 75.227 | 0.562 | 134.0× | `3.19e-07` |
-| Quadro T2000 (laptop) | 256 | 64 | 17.454 | 0.121 | 144.5× | `3.31e-07` |
-| Quadro T2000 (laptop) | 512 | 64 | 73.871 | 0.375 | 197.1× | `4.77e-07` |
-| Quadro T2000 (laptop) | 1024 | 64 | 295.824 | 1.443 | 205.0× | `5.31e-07` |
-| Quadro T2000 (laptop) | 2048 | 64 | 1363.393 | 5.567 | 244.9× | `4.82e-07` |
-| Quadro T2000 (laptop) | 256 | 512 | 141.303 | 0.714 | 198.0× | `6.89e-07` |
-| Quadro T2000 (laptop) | 512 | 512 | 558.159 | 2.722 | 205.1× | `5.51e-07` |
-| Quadro T2000 (laptop) | 1024 | 512 | 2357.672 | 10.709 | 220.2× | `6.66e-07` |
-| Quadro T2000 (laptop) | 2048 | 512 | 9094.437 | 42.538 | 213.8× | `6.69e-07` |
+| N | Charges | T2000 CPU (ms) | T2000 GPU kernel (ms) | T4 GPU kernel (ms) | T4 vs. T2000 | T4 Max rel. err |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 2 | 0.971 | 0.029 | 0.026 | 1.12× | `1.46e-07` |
+| 512 | 2 | 5.444 | 0.076 | 0.033 | 2.30× | `1.84e-07` |
+| 1024 | 2 | 16.334 | 0.193 | 0.086 | 2.24× | `2.67e-07` |
+| 2048 | 2 | 75.227 | 0.562 | 0.275 | 2.04× | `2.70e-07` |
+| 256 | 64 | 17.454 | 0.121 | 0.053 | 2.28× | `3.88e-07` |
+| 512 | 64 | 73.871 | 0.375 | 0.134 | 2.80× | `3.67e-07` |
+| 1024 | 64 | 295.824 | 1.443 | 0.447 | 3.23× | `4.06e-07` |
+| 2048 | 64 | 1363.393 | 5.567 | 1.693 | 3.29× | `4.86e-07` |
+| 256 | 512 | 141.303 | 0.714 | 0.384 | 1.86× | `5.41e-07` |
+| 512 | 512 | 558.159 | 2.722 | 1.063 | 2.56× | `5.00e-07` |
+| 1024 | 512 | 2357.672 | 10.709 | 3.467 | 3.09× | `6.16e-07` |
+| 2048 | 512 | 9094.437 | 42.538 | 17.398 | 2.45× | `7.34e-07` |
 
 ## Notes on the benchmark
 
@@ -289,7 +290,33 @@ at `N=65536` ranged from `0.0301` to `0.0551 ms`).
   `0.5000`.
 - **cuFFT beats a naive GPU DFT by roughly 500 to 1,000× at `N=65536`:** Even after
   optimizing the inner loop, `O(N²)` loses decisively to `O(N log N)` once `N` grows
-  (`32.04 ms` vs. `0.0301–0.0551 ms`).
+  (`32.04 ms` vs. `0.0301–0.0551 ms` on T2000; `17.35 ms` vs. `0.0158 ms` = `1,100×` on
+  Tesla T4).
+
+## Cloud Tesla T4 vs. Laptop Quadro T2000 (`infra/` & `scripts/bench_t4.sh`)
+
+- **Cost-guarded AWS Terraform module ([infra/](infra/)):** Provisions a one-time Spot
+  `g4dn.xlarge` (Tesla T4) on the AWS Deep Learning GPU AMI with a hard 25-minute
+  self-terminating timer (`shutdown -h +25` + `instance_initiated_shutdown_behavior =
+  "terminate"`), SSH CIDR validation rejecting `0.0.0.0/0`, `delete_on_termination = true`,
+  and zero persistent network charges.
+- **Measured on Tesla T4 (`sm_75`, 40 SMs, 15 GB GDDR6, CUDA 13.0 via Colab T4 runtime,
+  [results/bench_T4.csv](results/bench_T4.csv) & [results/dft_bench_T4.csv](results/dft_bench_T4.csv)):**
+  - **2.0×–3.3× faster on the 2D field solver:** Both GPUs are Turing `sm_75`, with
+    **40 SMs vs. 16 SMs (`2.50×`)** and **320 vs. 128 GB/s (`2.50×`)**. At `2048 × 512`
+    the T4 ran in `17.398 ms` vs. `42.538 ms` (**`2.45×`**), matching the `2.5×` SM ratio;
+    at `1024 × 512` it reached **`3.09×`** (`3.467 ms` vs. `10.709 ms`) because the 70 W
+    T4 boosts higher (`up to 1590 MHz`) than the laptop T2000's `1200 MHz` sustained clock.
+  - **Compare GPU kernel times directly, not CPU speed-up ratios:** The cloud Xeon single
+    core was ~1.6× slower than the laptop CPU (`14,921 ms` vs. `9,094 ms` at `2048 × 512`),
+    which pushed the T4's `speedup_kernel` column up to `1,333×` even though the GPU-to-GPU
+    gain was `2.0×–3.3×`.
+  - **Under-occupied kernels don't benefit from extra SMs:** In Part 2 (`dft_gpu`), `N=1000`
+    launches only 4 blocks and `N=4096` launches 16 blocks, leaving ≥24 of the T4's 40 SMs
+    idle (`0.0687 ms` and `0.2291 ms` — no faster than T2000). Once `N=65536` launched
+    256 blocks across all 40 SMs, the T4 pulled ahead **`1.85×`** (`17.35 ms` vs.
+    `32.04 ms`), and `cuFFT` dropped to **`0.0158 ms`** (with identical `max |mine - cuFFT|`
+    values across all four sizes because both devices are `sm_75`).
 
 ## Roadmap
 
@@ -297,5 +324,5 @@ at `N=65536` ranged from `0.0301` to `0.0551 ms`).
 - [x] Shared-memory tiling of charges (for > 4096 charges, beyond constant memory)
 - [x] Profile with Nsight Compute: compute-bound or memory-bound?
 - [x] Moving charges, animated (CUDA–OpenGL interop for live display)
-- [ ] Run on a Terraform-provisioned AWS T4 and compare
+- [x] Cloud Tesla T4 benchmark comparison + cost-guarded AWS Terraform module (`infra/`)
 - [x] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT

@@ -1,0 +1,5 @@
+device,N,cpu_dft_f64_ms,numpy_rfft_f32_ms,gpu_dft_hoist_unroll4_ms,cufft_f32_ms,max_abs_diff_vs_cufft
+Tesla T4,1000,21.8531,0.0488,0.0687,0.0045,5.36e-07
+Tesla T4,4096,355.6711,0.0740,0.2291,0.0066,2.84e-07
+Tesla T4,16384,6285.0385,0.3630,1.2828,0.0130,6.54e-07
+Tesla T4,65536,,1.5682,17.3537,0.0158,5.69e-06
