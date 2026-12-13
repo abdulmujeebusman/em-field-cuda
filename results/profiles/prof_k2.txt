@@ -1,0 +1,74 @@
+==PROF== Connected to process 27036 (C:\Users\USER\Downloads\em-field-cuda\em-field-cuda\field.exe)
+==PROF== Profiling "field_kernel": 0%....50%....100% - 8 passes
+GPU: Quadro T2000  (16 SMs)
+Grid: 2048 x 2048 = 4194304 points, 2 charges
+Launch: 128 x 128 blocks of 16 x 16 threads
+GPU kernel        :     1.023 ms
+GPU incl. copy    :    17.415 ms
+Wrote out/field.bin
+==PROF== Disconnected from process 27036
+[27036] field.exe@127.0.0.1
+  field_kernel(float *, float *, float *, int, float, int) (128, 128, 1)x(16, 16, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         3.49
+    SM Frequency                    Ghz         1.61
+    Elapsed Cycles                cycle      794,874
+    Memory Throughput                 %        90.52
+    DRAM Throughput                   %        90.52
+    Duration                         us       491.90
+    L1/TEX Cache Throughput           %        24.85
+    L2 Cache Throughput               %        26.02
+    SM Active Cycles              cycle   787,025.88
+    Compute (SM) Throughput           %        39.18
+    ----------------------- ----------- ------------
+
+    INF   This workload is utilizing greater than 80.0% of the available compute or memory performance of this device.  
+          To further improve performance, work will likely need to be shifted from the most utilized to another unit.   
+          Start by analyzing DRAM (90.5% of peak) in the Memory Workload Analysis section.                              
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    # Launches                                                     1
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                 16,384
+    Registers Per Thread             register/thread              27
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              16
+    Stack Size                                                 1,024
+    Threads                                   thread       4,194,304
+    # TPCs                                                         8
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                                 256
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            8
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        81.95
+    Achieved Active Warps Per SM           warp        26.22
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 18.05%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (81.9%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+

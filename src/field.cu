@@ -35,34 +35,58 @@
     } while (0)
 
 // ---------------------------------------------------------------------------
-// Charges live in __constant__ memory: a small (64 KB) read-only cache.
-// When every thread in a warp reads the SAME address (charge i, at the same
-// loop step) it is broadcast in one go, which is exactly our access pattern.
-#define MAX_CHARGES 4096   // 4096 * 12 bytes = 48 KB, fits in 64 KB
-__constant__ Charge d_charges[MAX_CHARGES];
+// Charges live in global memory and are loaded cooperatively into __shared__
+// memory in tiles of TILE_CHARGES. That removes the 64 KB __constant__ cap
+// (previously 4096 charges) and avoids constant-cache misses when many blocks
+// share an SM at different loop positions.
+#define TILE_CHARGES 256
 
 // ---------------------------------------------------------------------------
 // The kernel. Launched as a 2D grid of 2D blocks covering the N x N points.
+// All threads in a block participate in loading each shared-memory tile and
+// __syncthreads(); only threads inside N x N accumulate and write outputs.
 __global__ void field_kernel(float* Ex, float* Ey, float* V,
-                             int N, float L, int n_charges)
+                             int N, float L, const Charge* __restrict__ charges,
+                             int n_charges)
 {
+    __shared__ Charge s_charges[TILE_CHARGES];
+
     int col = blockIdx.x * blockDim.x + threadIdx.x;   // x direction
     int row = blockIdx.y * blockDim.y + threadIdx.y;   // y direction
+    bool inside = (row < N && col < N);
 
-    // The grid is rounded UP to whole blocks, so some threads fall outside
-    // the N x N domain. They must do nothing (this is the `if (i < n)` guard).
-    if (row >= N || col >= N) return;
+    float px = inside ? grid_coord(col, N, L) : 0.0f;
+    float py = inside ? grid_coord(row, N, L) : 0.0f;
+    float ex = 0.0f, ey = 0.0f, v = 0.0f;
 
-    float px = grid_coord(col, N, L);
-    float py = grid_coord(row, N, L);
+    int tid = threadIdx.y * blockDim.x + threadIdx.x;
+    int nthreads = blockDim.x * blockDim.y;
 
-    float ex, ey, v;
-    field_at<float>(px, py, d_charges, n_charges, &ex, &ey, &v);
+    for (int base = 0; base < n_charges; base += TILE_CHARGES) {
+        int count = n_charges - base;
+        if (count > TILE_CHARGES) count = TILE_CHARGES;
 
-    int idx = row * N + col;   // row-major
-    Ex[idx] = ex;
-    Ey[idx] = ey;
-    V[idx]  = v;
+        for (int i = tid; i < count; i += nthreads) {
+            s_charges[i] = charges[base + i];
+        }
+        __syncthreads();
+
+        if (inside) {
+            float tex, tey, tv;
+            field_at<float>(px, py, s_charges, count, &tex, &tey, &tv);
+            ex += tex;
+            ey += tey;
+            v  += tv;
+        }
+        __syncthreads();
+    }
+
+    if (inside) {
+        int idx = row * N + col;   // row-major
+        Ex[idx] = ex;
+        Ey[idx] = ey;
+        V[idx]  = v;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -155,8 +179,8 @@ int main(int argc, char** argv)
     else charges = { {-0.5f, 0.0f, 1.0f}, {0.5f, 0.0f, -1.0f} };   // dipole
 
     int nc = (int)charges.size();
-    if (nc == 0 || nc > MAX_CHARGES) {
-        fprintf(stderr, "need 1..%d charges, got %d\n", MAX_CHARGES, nc);
+    if (nc == 0) {
+        fprintf(stderr, "need >= 1 charge, got %d\n", nc);
         return 1;
     }
 
@@ -168,9 +192,11 @@ int main(int argc, char** argv)
     CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
 
     float *d_Ex, *d_Ey, *d_V;
+    Charge* d_charges = nullptr;
     CUDA_CHECK(cudaMalloc(&d_Ex, bytes));
     CUDA_CHECK(cudaMalloc(&d_Ey, bytes));
     CUDA_CHECK(cudaMalloc(&d_V,  bytes));
+    CUDA_CHECK(cudaMalloc(&d_charges, nc * sizeof(Charge)));
 
     // 16 x 16 = 256 threads per block; enough blocks to cover N x N.
     dim3 block(16, 16);
@@ -178,8 +204,8 @@ int main(int argc, char** argv)
 
     // Warm-up launch: the first launch pays one-off driver/JIT costs that
     // would otherwise pollute the timing.
-    CUDA_CHECK(cudaMemcpyToSymbol(d_charges, charges.data(), nc * sizeof(Charge)));
-    field_kernel<<<grid, block>>>(d_Ex, d_Ey, d_V, N, L, nc);
+    CUDA_CHECK(cudaMemcpy(d_charges, charges.data(), nc * sizeof(Charge), cudaMemcpyHostToDevice));
+    field_kernel<<<grid, block>>>(d_Ex, d_Ey, d_V, N, L, d_charges, nc);
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaDeviceSynchronize());
 
@@ -191,8 +217,8 @@ int main(int argc, char** argv)
     std::vector<float> Ex(NN), Ey(NN), V(NN);
 
     CUDA_CHECK(cudaEventRecord(t0));
-    CUDA_CHECK(cudaMemcpyToSymbol(d_charges, charges.data(), nc * sizeof(Charge)));
-    field_kernel<<<grid, block>>>(d_Ex, d_Ey, d_V, N, L, nc);
+    CUDA_CHECK(cudaMemcpy(d_charges, charges.data(), nc * sizeof(Charge), cudaMemcpyHostToDevice));
+    field_kernel<<<grid, block>>>(d_Ex, d_Ey, d_V, N, L, d_charges, nc);
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaEventRecord(t1));
     CUDA_CHECK(cudaMemcpy(Ex.data(), d_Ex, bytes, cudaMemcpyDeviceToHost));
@@ -251,5 +277,6 @@ int main(int argc, char** argv)
     CUDA_CHECK(cudaFree(d_Ex));
     CUDA_CHECK(cudaFree(d_Ey));
     CUDA_CHECK(cudaFree(d_V));
+    CUDA_CHECK(cudaFree(d_charges));
     return (run_cpu && max_rel_err >= 1e-5) ? 2 : 0;
 }

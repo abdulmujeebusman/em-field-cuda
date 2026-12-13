@@ -1,0 +1,60 @@
+==PROF== Connected to process 34256 (C:\Users\USER\Downloads\em-field-cuda\em-field-cuda\field_8x8.exe)
+==PROF== Profiling "field_kernel": 0%....50%....100% - 14 passes
+GPU: Quadro T2000  (16 SMs)
+Grid: 1024 x 1024 = 1048576 points, 512 charges
+Launch: 128 x 128 blocks of 8 x 8 threads
+GPU kernel        :    10.221 ms
+GPU incl. copy    :    13.844 ms
+Wrote out/field.bin
+==PROF== Disconnected from process 34256
+[34256] field_8x8.exe@127.0.0.1
+  field_kernel(float *, float *, float *, int, float, int) (128, 128, 1)x(8, 8, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: Compute Workload Analysis
+    -------------------- ----------- ------------
+    Metric Name          Metric Unit Metric Value
+    -------------------- ----------- ------------
+    Executed Ipc Active   inst/cycle         2.07
+    Executed Ipc Elapsed  inst/cycle         2.07
+    Issue Slots Busy               %        62.21
+    Issued Ipc Active     inst/cycle         2.49
+    SM Busy                        %        62.21
+    -------------------- ----------- ------------
+
+    WRN   The optional metric inst_executed could not be found. Collecting it as an additional metric could enable the  
+          rule to provide more guidance.                                                                                
+    ----- --------------------------------------------------------------------------------------------------------------
+    INF   FMA is the highest-utilized pipeline (52.7%) based on elapsed cycles in the workload, taking into account the 
+          rates of its different instructions. It executes 32-bit floating point (FADD, FMUL, FMAD, ...) and integer    
+          (IMUL, IMAD) operations. It is well-utilized, but should not be a bottleneck. Based on the number of          
+          executed instructions, the highest utilized pipeline (52.7%) is FMA. It executes 32-bit floating point        
+          (FADD, FMUL, FMAD, ...) and integer (IMUL, IMAD) operations. Comparing the two, the overall pipeline          
+          utilization appears to be caused by frequent, low-latency instructions. See the Profiling Guide               
+          (https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#metrics-decoder) or hover over the          
+          pipeline name to understand the workloads handled by each pipeline. The Instruction Statistics section shows  
+          the mix of executed instructions for this workload. Check the Warp State Statistics section for which         
+          reasons cause warps to stall.                                                                                 
+
+    Section: Scheduler Statistics
+    ---------------------------- ----------- ------------
+    Metric Name                  Metric Unit Metric Value
+    ---------------------------- ----------- ------------
+    One or More Eligible                   %        62.39
+    Issued Warp Per Scheduler                        0.62
+    No Eligible                            %        37.61
+    Active Warps Per Scheduler          warp         6.22
+    Eligible Warps Per Scheduler        warp         1.25
+    ---------------------------- ----------- ------------
+
+    Section: Warp State Statistics
+    ---------------------------------------- ----------- ------------
+    Metric Name                              Metric Unit Metric Value
+    ---------------------------------------- ----------- ------------
+    Warp Cycles Per Issued Instruction             cycle         9.96
+    Warp Cycles Per Executed Instruction           cycle        11.99
+    Avg. Active Threads Per Warp                                32.00
+    Avg. Not Predicated Off Threads Per Warp                    31.99
+    ---------------------------------------- ----------- ------------
+
+    WRN   The optional metric smsp__pcsamp_sample_count could not be found. Collecting it as an additional metric could 
+          enable the rule to provide more guidance.                                                                     
+

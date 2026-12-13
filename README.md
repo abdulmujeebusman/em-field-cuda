@@ -35,8 +35,9 @@ row = blockIdx.y * blockDim.y + threadIdx.y
 if (row >= N || col >= N) return;     // the grid is rounded up to whole blocks
 ```
 
-The charges sit in `__constant__` memory. All threads in a warp read the same charge at
-the same loop step, so that read is broadcast to all 32 threads at once.
+The charges are stored in global memory and loaded cooperatively into `__shared__` memory
+in tiles of 256 charges (`TILE_CHARGES = 256`), avoiding the 64 KB `__constant__` memory
+cap (previously 4096 charges) and constant-cache misses when many blocks share an SM.
 
 ## Build and run (Windows, Dell Precision 5540 / Quadro T2000)
 
@@ -129,6 +130,23 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
   `Ey`, and `V` back from device to host. The GPU only wins once compute per element
   amortizes the transfer.
 
+### Nsight Compute profiling & shared-memory tiling
+
+Raw profiler outputs are saved under [results/profiles/](results/profiles/).
+
+- **Memory-bound vs. compute-bound (`N=2048`, `16×16`, `1.61 GHz` locked clock):**
+  - **2 charges (`prof_k2.txt`):** `491.90 µs`, **90.52% of DRAM peak** vs. **39.18% Compute (SM)** — strongly memory-bound.
+  - **512 charges (`prof_k512.txt`):** `31.85 ms`, **79.41% Compute (SM)** vs. **1.43% of DRAM peak** — strongly compute-bound. Because DRAM sits at 1.4% while compute is at 79%, faster memory access would barely move runtime; only reducing compute work helps. *(Testing `rsqrtf` in place of `1 / sqrt` gave `10.85 ms` vs. `10.86 ms` on `N=1024`, so `1 / sqrt` was kept.)*
+- **Why `ncu` was 1.35× faster than the plain benchmark:**
+  During a plain `field.exe 2048 --random 512` run (`43.16 ms`), `nvidia-smi` measured the SM clock at **1200 MHz** (10.35 W, 52 °C), whereas `ncu` locked it to **1610 MHz** (`31.85 ms`) — `1610 / 1200 = 1.34×`, matching `43.16 / 31.85 = 1.35×`.
+- **Why `8×8` was slower under `__constant__` memory (`N=1024`, 512 charges):**
+  - `16×16` (`prof_16*.txt`): `7.99 ms`, `79.42%` Compute, `27.89` active warps/SM (`87.15%` occupancy), `8.75` warp cycles per issued instruction.
+  - `8×8` (`prof_8*.txt`): `11.44 ms` (`1.43×` slower), `62.02%` Compute, `25.55` active warps/SM (`79.85%` occupancy), `9.96` warp cycles per issued instruction.
+  - Both ran the same executed instruction count (`627.27M` vs. `627.26M`), but `8×8` issued **+95.1M extra instructions** (`654.5M → 749.6M`), **`imc_miss` (constant-cache miss) jumped 9.6× (`0.43 → 4.13`)**, and `math_pipe_throttle` + `not_selected` dropped (`1.61 → 0.54`, `2.58 → 1.10`).
+  - In an interleaved charge-count sweep (`K = 16..2048`), `8×8 ÷ 16×16` was `0.93×` at `K=16` and `1.52×–1.56×` across `K = 64..1024`.
+- **Shared-memory tiling fix (`TILE_CHARGES = 256`):**
+  Moving charges from `__constant__` to global memory + `__shared__ Charge s_charges[256]` in `src/field.cu` eliminated the `8×8` slowdown at `1860 MHz` (`10.86 ms → 6.91 ms`, matching `16×16` at `6.90 ms`), removed the `4096`-charge limit (verified up to `K=8192`), and passed `compute-sanitizer` with `0` errors.
+
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
 Added a double-precision CPU DFT baseline (`src/dft_cpu.cpp`) and a hand-written CUDA DFT
@@ -157,12 +175,14 @@ Full benchmark numbers are saved in [results/dft_bench_T2000.csv](results/dft_be
 | 16384 | 3460.04 ms | 0.3841 ms | 1.7818 ms | 0.0121 ms | `6.54e-07` |
 | 65536 | *(skipped, ~55 s)* | 1.6205 ms | 32.0423 ms | 0.0301 ms | `5.69e-06` |
 
+Sub-0.1 ms timings varied up to 2× between runs of the same binary (for example, `cuFFT`
+at `N=65536` ranged from `0.0301` to `0.0551 ms`).
+
 - Every `N` recovered `50.00 Hz` at `1.0000` and `120.00 Hz` at `0.5000`.
 - The CPU DFT matched `numpy.fft.rfft` to `9.99e-16` at `N=1000` and scaled as `O(N²)`
   (`17.4×` from `1000 → 4096`, `15.9×` from `4096 → 16384`).
-- A fair `O(N log N)` comparison is `cuFFT` vs. `numpy.fft.rfft`: **2.4×** at `N=1000`,
-  **5.0×** at `N=4096`, **31.7×** at `N=16384`, and **53.8×** at `N=65536` (device-only
-  timing, excluding host↔device copies).
+- `cuFFT` vs. `numpy.fft.rfft` timings above are device-only (excluding host↔device
+  copies).
 
 ### What I learned (Part 2)
 
@@ -170,12 +190,11 @@ Full benchmark numbers are saved in [results/dft_bench_T2000.csv](results/dft_be
   `const float w = 2.0f / N;` + `sincospif(w * kn, ...)` gave **3.86×** at `N=1000`
   (`0.2973 → 0.0771 ms`) and **1.46×** at `N=65536` (`48.77 → 33.42 ms`). Adding
   `#pragma unroll 4` gave an extra **1.86×** at `N=1000` (`0.0415 ms`, **7.16×** total)
-  but only **1.04×** at `N=65536` (`32.04 ms`), where the GPU is already saturated on
-  `sincospif` throughput.
-- **Spectral leakage (`50.5 Hz` at `N=1000`):** Because 50.5 cycles do not fit an integer
-  number of times in a 1-second window, energy leaked across **44–56 Hz** and split the
-  peak into `50.00 Hz` (`0.6397`) and `51.00 Hz` (`0.6336`), both near `2/π ≈ 0.6366`,
-  while `120.00 Hz` stayed exact at `0.5000`.
+  but only **1.04×** at `N=65536` (`32.04 ms`) — why the unroll gain shrinks at large
+  `N` is not profiled yet (hypothesis: `sincospif` throughput).
+- **Spectral leakage (`50.5 Hz` at `N=1000`):** Energy spread across **44–56 Hz**, with
+  peaks at `50.00 Hz` (`0.6397`) and `51.00 Hz` (`0.6336`), while `120.00 Hz` stayed at
+  `0.5000`.
 - **cuFFT beats a naive GPU DFT by >1,000× at `N=65536`:** Even after optimizing the
   inner loop, `O(N²)` loses decisively to `O(N log N)` once `N` grows (`32.04 ms` vs.
   `0.0301 ms`).
@@ -183,8 +202,8 @@ Full benchmark numbers are saved in [results/dft_bench_T2000.csv](results/dft_be
 ## Roadmap
 
 - [x] Field + potential kernel, CPU verification, plots, benchmark
-- [ ] Shared-memory tiling of charges (for > 4096 charges, beyond constant memory)
-- [ ] Profile with Nsight Compute: compute-bound or memory-bound?
+- [x] Shared-memory tiling of charges (for > 4096 charges, beyond constant memory)
+- [x] Profile with Nsight Compute: compute-bound or memory-bound?
 - [ ] Moving charges, animated (CUDA–OpenGL interop for live display)
 - [ ] Run on a Terraform-provisioned AWS T4 and compare
 - [x] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT

@@ -1,0 +1,60 @@
+==PROF== Connected to process 9592 (C:\Users\USER\Downloads\em-field-cuda\em-field-cuda\field.exe)
+==PROF== Profiling "field_kernel": 0%....50%....100% - 14 passes
+GPU: Quadro T2000  (16 SMs)
+Grid: 1024 x 1024 = 1048576 points, 512 charges
+Launch: 64 x 64 blocks of 16 x 16 threads
+GPU kernel        :     8.086 ms
+GPU incl. copy    :    11.733 ms
+Wrote out/field.bin
+==PROF== Disconnected from process 9592
+[9592] field.exe@127.0.0.1
+  field_kernel(float *, float *, float *, int, float, int) (64, 64, 1)x(16, 16, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: Compute Workload Analysis
+    -------------------- ----------- ------------
+    Metric Name          Metric Unit Metric Value
+    -------------------- ----------- ------------
+    Executed Ipc Active   inst/cycle         3.05
+    Executed Ipc Elapsed  inst/cycle         3.04
+    Issue Slots Busy               %        79.44
+    Issued Ipc Active     inst/cycle         3.18
+    SM Busy                        %        79.44
+    -------------------- ----------- ------------
+
+    WRN   The optional metric inst_executed could not be found. Collecting it as an additional metric could enable the  
+          rule to provide more guidance.                                                                                
+    ----- --------------------------------------------------------------------------------------------------------------
+    OPT   FMA is the highest-utilized pipeline (77.5%) based on elapsed cycles in the workload, taking into account the 
+          rates of its different instructions. It executes 32-bit floating point (FADD, FMUL, FMAD, ...) and integer    
+          (IMUL, IMAD) operations. The pipeline is well-utilized, but might become a bottleneck if more work is added.  
+          Based on the number of executed instructions, the highest utilized pipeline (77.5%) is FMA. It executes       
+          32-bit floating point (FADD, FMUL, FMAD, ...) and integer (IMUL, IMAD) operations. Comparing the two, the     
+          overall pipeline utilization appears to be caused by frequent, low-latency instructions. See the Profiling    
+          Guide (https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#metrics-decoder) or hover over the    
+          pipeline name to understand the workloads handled by each pipeline. The Instruction Statistics section shows  
+          the mix of executed instructions for this workload. Check the Warp State Statistics section for which         
+          reasons cause warps to stall.                                                                                 
+
+    Section: Scheduler Statistics
+    ---------------------------- ----------- ------------
+    Metric Name                  Metric Unit Metric Value
+    ---------------------------- ----------- ------------
+    One or More Eligible                   %        79.72
+    Issued Warp Per Scheduler                        0.80
+    No Eligible                            %        20.28
+    Active Warps Per Scheduler          warp         6.97
+    Eligible Warps Per Scheduler        warp         2.86
+    ---------------------------- ----------- ------------
+
+    Section: Warp State Statistics
+    ---------------------------------------- ----------- ------------
+    Metric Name                              Metric Unit Metric Value
+    ---------------------------------------- ----------- ------------
+    Warp Cycles Per Issued Instruction             cycle         8.75
+    Warp Cycles Per Executed Instruction           cycle         9.13
+    Avg. Active Threads Per Warp                                32.00
+    Avg. Not Predicated Off Threads Per Warp                    31.99
+    ---------------------------------------- ----------- ------------
+
+    WRN   The optional metric smsp__pcsamp_sample_count could not be found. Collecting it as an additional metric could 
+          enable the rule to provide more guidance.                                                                     
+
