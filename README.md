@@ -173,6 +173,30 @@ saved under [results/profiles/](results/profiles/).
 - **Shared-memory tiling fix (`TILE_CHARGES = 256` — established):**
   Moving charges from `__constant__` to global memory + `__shared__ Charge s_charges[256]` in `src/field.cu` eliminated the 64-thread slowdown (`shape_T2000.txt`: `8×8` = `7.90 ms` at `99.32%` occupancy vs. `16×16` = `7.87 ms` at `99.43%` occupancy), removed the `4096`-charge limit (verified at `K=8192`), and passed `compute-sanitizer` with `0` errors.
 
+### Live animated display (CUDA–OpenGL interop)
+
+[src/field_live.cu](src/field_live.cu) adds a real-time interactive viewer using Win32
++ WGL + OpenGL Pixel Buffer Object (PBO) interop (`<cuda_gl_interop.h>`), with zero
+external library dependencies and zero host-side pixel copies per frame:
+
+```powershell
+nvcc -O3 -arch=sm_75 -o field_live.exe src\field_live.cu -lopengl32 -luser32 -lgdi32
+.\field_live.exe
+```
+
+- **How it works:** CUDA steps the moving charges (`step_charges_kernel`), maps the
+  OpenGL PBO (`cudaGraphicsMapResources` → `cudaGraphicsResourceGetMappedPointer`), and
+  renders `uchar4` RGBA pixels using the shared-memory tiled `field_at<float>` solver;
+  OpenGL then uploads the PBO to a GPU texture (`glTexSubImage2D`) and draws a
+  fullscreen quad.
+- **Controls:** Left-click `+1` charge, right-click `-1` charge, `Space` pause/resume,
+  `1`/`2` switch views (potential + equipotential contours vs. **E**-field direction +
+  magnitude), `P` cycle presets (orbiting dipole, quadrupole, 64-charge plasma, 256-charge
+  ring), `C` clear, `R` reset, `V` toggle VSync, `Esc` quit.
+- **Verified on Quadro T2000 (`900×900`, `--bench-frames`):** `120.1 FPS` (`0.264 ms`
+  CUDA) with 2 charges, `107.3 FPS` (`4.833 ms` CUDA) with 256 charges, and `0` errors
+  under `compute-sanitizer --tool memcheck`.
+
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
 Added a double-precision CPU DFT baseline (`src/dft_cpu.cpp`) and a hand-written CUDA DFT
@@ -230,6 +254,6 @@ at `N=65536` ranged from `0.0301` to `0.0551 ms`).
 - [x] Field + potential kernel, CPU verification, plots, benchmark
 - [x] Shared-memory tiling of charges (for > 4096 charges, beyond constant memory)
 - [x] Profile with Nsight Compute: compute-bound or memory-bound?
-- [ ] Moving charges, animated (CUDA–OpenGL interop for live display)
+- [x] Moving charges, animated (CUDA–OpenGL interop for live display)
 - [ ] Run on a Terraform-provisioned AWS T4 and compare
 - [x] Part 2: spectrum analyser, with a hand-written DFT kernel benchmarked against cuFFT
