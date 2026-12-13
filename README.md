@@ -175,7 +175,7 @@ saved under [results/profiles/](results/profiles/).
 
 ### Live animated display (CUDA–OpenGL interop)
 
-[src/field_live.cu](src/field_live.cu) adds a real-time interactive viewer using Win32
+[src/field_live.cu](src/field_live.cu) adds a real-time interactive sandbox using Win32
 + WGL + OpenGL Pixel Buffer Object (PBO) interop (`<cuda_gl_interop.h>`), with zero
 external library dependencies and zero host-side pixel copies per frame:
 
@@ -184,18 +184,29 @@ nvcc -O3 -arch=sm_75 -o field_live.exe src\field_live.cu -lopengl32 -luser32 -lg
 .\field_live.exe
 ```
 
-- **How it works:** CUDA steps the moving charges (`step_charges_kernel`), maps the
-  OpenGL PBO (`cudaGraphicsMapResources` → `cudaGraphicsResourceGetMappedPointer`), and
-  renders `uchar4` RGBA pixels using the shared-memory tiled `field_at<float>` solver;
-  OpenGL then uploads the PBO to a GPU texture (`glTexSubImage2D`) and draws a
-  fullscreen quad.
-- **Controls:** Left-click `+1` charge, right-click `-1` charge, `Space` pause/resume,
-  `1`/`2` switch views (potential + equipotential contours vs. **E**-field direction +
-  magnitude), `P` cycle presets (orbiting dipole, quadrupole, 64-charge plasma, 256-charge
-  ring), `C` clear, `R` reset, `V` toggle VSync, `Esc` quit.
-- **Verified on Quadro T2000 (`900×900`, `--bench-frames`):** `120.1 FPS` (`0.264 ms`
-  CUDA) with 2 charges, `107.3 FPS` (`4.833 ms` CUDA) with 256 charges, and `0` errors
-  under `compute-sanitizer --tool memcheck`.
+- **Two-pass GPU pipeline + race-free physics:**
+  1. Double-buffered **Velocity Verlet** (`verlet_drift_kernel` + `verlet_kick_kernel`)
+     advances moving charges without inter-block data races and supports pinned charges.
+  2. `compute_field_kernel` runs the shared-memory tiled `field_at<float>` solver into a
+     single coalesced `float4` field buffer `(Ex, Ey, V, signed_min_r2)`.
+  3. `render_pbo_kernel` maps the OpenGL PBO (`cudaGraphicsMapResources` →
+     `cudaGraphicsResourceGetMappedPointer`) and renders **animated GPU Line Integral
+     Convolution (LIC)** field lines flowing from `+` to `-`, gradient-normalized
+     equipotentials, or direction-colored LIC directly into `uchar4` RGBA pixels.
+  4. `glTexSubImage2D` uploads PBO → OpenGL texture inside VRAM, followed by OpenGL
+     overlays (motion trails, GPU-sampled `24×24` vector arrows, charge markers, launch
+     preview arrow, and an on-screen HUD).
+- **Controls:** Left/Right click-drag to slingshot `+q`/`-q` charges, `Ctrl+click` to
+  drop a pinned charge, `Shift+drag` (or middle-drag) to move a charge, mouse wheel for
+  `|q|`, `1`/`2`/`3` for views (*Potential + Equipotentials*, *Flowing Field Lines (LIC)*,
+  *E-Direction + LIC*), `P` to cycle presets (*Orbiting Dipole*, *Quadrupole Dance*,
+  *Capacitor + Free Charges*, *64-Charge Plasma*, *256-Charge Ring*), `A` vector arrows,
+  `T` trails, `H` HUD, `Space` pause, `[`/`]` sim speed, `S` save `out/live_capture.ppm`,
+  `C`/`R` clear/reset, `V` VSync, `Esc` quit.
+- **Verified on Quadro T2000 (`900×900`, `--bench-frames`):** `82.1 FPS` (`2.26 ms` CUDA)
+  at 2 charges, `74.3 FPS` (`3.00 ms` CUDA) on the 32-charge capacitor (LIC), `53.9 FPS`
+  (`8.98 ms` CUDA) at 256 charges (E-Direction + LIC), and `0` errors under
+  `compute-sanitizer --tool memcheck`.
 
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
