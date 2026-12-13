@@ -1,9 +1,21 @@
 # em-field-cuda
 
-GPU-accelerated 2D electric field and potential solver in CUDA C++.
-Place point charges anywhere and the GPU computes **E** and **V** at every point of an
-N×N grid, with one CUDA thread per grid point. The result is checked against a
-double-precision CPU reference and plotted in Python.
+I built a 2D CUDA electric-field solver and a CUDA-vs-cuFFT spectrum analyser from
+scratch in C++, and measured both on a laptop Quadro T2000. The most surprising thing
+I found was that moving charges from `__constant__` memory into `__shared__`-memory
+tiles eliminated a 1.43× slowdown on 64-thread blocks (`11.33 ms → 7.90 ms`) and lifted
+achieved occupancy to `99.3%`, and I know it's true because locked-clock Nsight Compute
+profiles and `compute-sanitizer` verified both. One thing I still don't understand is
+why 64-thread blocks under `__constant__` memory trigger 9.6× higher constant-cache
+miss stalls (`imc_miss`) and +95.1M extra issued instructions than 256-thread blocks
+across every block shape I tested (`8×8`, `16×4`, `32×2`).
+
+---
+
+GPU-accelerated 2D electric field and potential solver in CUDA C++ (Part 1), plus a
+hand-written CUDA DFT vs. cuFFT spectrum analyser (Part 2). Place point charges anywhere
+and the GPU computes **E** and **V** at every point of an N×N grid, with one CUDA thread
+per grid point, checked against a double-precision CPU reference and plotted in Python.
 
 ![dipole](docs/dipole.png)
 
@@ -36,8 +48,10 @@ if (row >= N || col >= N) return;     // the grid is rounded up to whole blocks
 ```
 
 The charges are stored in global memory and loaded cooperatively into `__shared__` memory
-in tiles of 256 charges (`TILE_CHARGES = 256`), avoiding the 64 KB `__constant__` memory
-cap (previously 4096 charges) and constant-cache misses when many blocks share an SM.
+in tiles of 256 charges (`TILE_CHARGES = 256`), removing the 64 KB `__constant__` cap
+(previously 4096 charges). This replaced an earlier `__constant__`-memory version
+(tagged `v1-constant-memory`), where 64-thread blocks showed high constant-cache miss
+stalls; the cause isn't understood.
 
 ## Build and run (Windows, Dell Precision 5540 / Quadro T2000)
 
@@ -73,12 +87,24 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
 
 ## Results
 
-| Device | N | Charges | CPU (ms) | GPU kernel (ms) | Speed-up |
-|---|---|---|---|---|---|
-| Quadro T2000 (laptop) | | | | | |
-| Tesla T4 (AWS g4dn) | | | | | |
+Measured with the shared-memory tiled kernel (`src/field.cu`) from
+[results/bench_DESKTOP-KP129QL.csv](results/bench_DESKTOP-KP129QL.csv):
 
-*Fill in from `results/*.csv`.*
+| Device | N | Charges | CPU (ms) | GPU kernel (ms) | Speed-up | Max rel. err |
+|---|---:|---:|---:|---:|---:|---:|
+| Quadro T2000 (laptop) | 256 | 2 | 0.971 | 0.029 | 33.6× | `1.56e-07` |
+| Quadro T2000 (laptop) | 512 | 2 | 5.444 | 0.076 | 71.8× | `2.74e-07` |
+| Quadro T2000 (laptop) | 1024 | 2 | 16.334 | 0.193 | 84.8× | `3.01e-07` |
+| Quadro T2000 (laptop) | 2048 | 2 | 75.227 | 0.562 | 134.0× | `3.19e-07` |
+| Quadro T2000 (laptop) | 256 | 64 | 17.454 | 0.121 | 144.5× | `3.31e-07` |
+| Quadro T2000 (laptop) | 512 | 64 | 73.871 | 0.375 | 197.1× | `4.77e-07` |
+| Quadro T2000 (laptop) | 1024 | 64 | 295.824 | 1.443 | 205.0× | `5.31e-07` |
+| Quadro T2000 (laptop) | 2048 | 64 | 1363.393 | 5.567 | 244.9× | `4.82e-07` |
+| Quadro T2000 (laptop) | 256 | 512 | 141.303 | 0.714 | 198.0× | `6.89e-07` |
+| Quadro T2000 (laptop) | 512 | 512 | 558.159 | 2.722 | 205.1× | `5.51e-07` |
+| Quadro T2000 (laptop) | 1024 | 512 | 2357.672 | 10.709 | 220.2× | `6.66e-07` |
+| Quadro T2000 (laptop) | 2048 | 512 | 9094.437 | 42.538 | 213.8× | `6.69e-07` |
+| Tesla T4 (AWS g4dn) | | | | | | |
 
 ## Notes on the benchmark
 
@@ -91,20 +117,18 @@ Own charge layouts go in a text file, one `x y q` per line (see `charges/`). The
 
 ## What I learned
 
-- **Block size matters once the kernel is compute-bound (Quadro T2000, `N=1024`):**
-  I tested block sizes of 8×8, 16×16 and 32×32 at N=1024. With 2 charges all three took
-  about 0.22 ms, so block size made no difference. Scaling supports a large fixed cost at
-  that size: in the 2-charge sweep for N = 256, 512, 1024, 2048, kernel times were 0.072,
-  0.111, 0.207 and 0.561 ms—each step has 4× more data, yet time grew only 1.5×, 1.9× and
-  2.7×. At N=2048 the kernel writes ~50 MB in 0.56 ms (~90 GB/s, close to the T2000's
-  ~128 GB/s), while at N=1024 it reaches only ~63 GB/s. Note that the `GPU kernel` timer
-  in `src/field.cu` starts before `cudaMemcpyToSymbol`, so it includes the charge upload
-  plus launch overhead (negligible at 512 charges, not at 2). With 512 charges, 8×8 took
-  16.81 ms, 16×16 took 10.90 ms and 32×32 took 10.58 ms. I don't know yet why 8×8 was
-  slower. To find out I would test a 32×2 block (same 64 threads, full-width warp) and
-  profile with Nsight Compute (`ncu`) to compare achieved occupancy (in theory 8×8 can
-  fill a Turing SM: 16 blocks × 2 warps = 32 warps, so the question is whether it does in
-  practice), warp stall reasons, and issue-slot utilisation.
+- **Block size matters once the kernel is compute-bound (measured on `v1-constant-memory`, unlocked clocks, `N=1024`):**
+  With 2 charges (`v1-constant-memory`), `8×8`, `16×16`, and `32×32` all took about
+  `0.22 ms`. In the 2-charge scaling sweep for `N = 256, 512, 1024, 2048`, kernel times
+  were `0.072`, `0.111`, `0.207`, and `0.561 ms`—each step has 4× more data, yet time
+  grew only `1.5×`, `1.9×`, and `2.7×`, showing a fixed launch/upload cost at smaller
+  `N`. Note that in `src/field.cu` (both `v1-constant-memory` and the tiled kernel), the
+  `GPU kernel` timer starts before the host→device charge copy (`cudaMemcpyToSymbol` in
+  `v1`, `cudaMemcpy` in the tiled build), so at 2 charges it includes that upload plus
+  launch overhead. With 512 charges on `v1-constant-memory` (unlocked clocks), `8×8` took
+  `16.81 ms`, `16×16` took `10.90 ms`, and `32×32` took `10.58 ms` — see the Nsight
+  Compute profiling section below for the locked-clock investigation and the
+  shared-memory tiling fix.
 - **Missing bounds guards fail silently—use `compute-sanitizer` and a tight tolerance:**
   For N=1000 with 16x16 blocks, CUDA launches 63 blocks per side, which
   is 1008 threads per side instead of 1000. Without the guard
@@ -137,14 +161,14 @@ saved under [results/profiles/](results/profiles/).
 
 - **Memory-bound vs. compute-bound (`N=2048`, `16×16`, `1.61 GHz` locked clock — established):**
   - **2 charges (`prof_k2.txt`):** `491.90 µs`, **90.52% of DRAM peak** vs. **39.18% Compute (SM)** — memory-bound.
-  - **512 charges (`prof_k512.txt`):** `31.85 ms`, **79.41% Compute (SM)** vs. **1.43% of DRAM peak** — compute-bound. Because DRAM sits at 1.4% while compute is at 79%, faster memory access would barely move runtime; gains require reducing arithmetic work. *(Testing `rsqrtf` in place of `1 / sqrt` gave `10.85 ms` vs. `10.86 ms` at `N=1024`, so `1 / sqrt` was kept.)*
+  - **512 charges (`prof_k512.txt`):** `31.85 ms`, **79.41% Compute (SM)** vs. **1.43% of DRAM peak** — compute-bound. Because DRAM sits at 1.4% while compute is at 79%, faster memory access would barely move runtime; gains require reducing arithmetic work. *(Testing `rsqrtf` in place of `1 / sqrt` gave `10.85 ms` vs. `10.86 ms` at `N=1024`, 512 charges, under unlocked clocks where swings reach `1.55×`, so `rsqrtf` vs. `1 / sqrt` is inconclusive without a locked-clock `ncu` test.)*
 - **Clock throttling explains benchmark vs. `ncu` speed (established):**
   - At `K=512`, `16×16` took `10.88 ms` at **1200 MHz** vs. `7.00 ms` at **1860 MHz** — a **1.55×** time ratio matching the **1.55×** SM clock ratio, independently confirming the kernel is compute-bound.
   - During a plain `2048 --random 512` run (`43.16 ms`), `nvidia-smi` recorded **1200 MHz** (`10.35 W`, `52 °C`), whereas `ncu` locked **1610 MHz** (`31.85 ms`; `1610 / 1200 = 1.34×` vs. `43.16 / 31.85 = 1.35×`). Because unlocked clock swings (`1.55×`) are as large as kernel differences (`1.5×`), comparisons between variants must use `ncu`'s locked clocks.
 - **Why `8×8` was slower under `__constant__` memory (`N=1024`, 512 charges — established vs. open):**
   - **Established (`prof_16*.txt`, `prof_8*.txt`):** `8×8` took `11.44 ms` vs. `7.99 ms` for `16×16` (`1.43×` slower). Achieved warps/SM dropped `27.89 → 25.55` (`87.15% → 79.85%`), cycles per issued instruction rose `8.75 → 9.96`, executed instructions were identical (`627.27M` vs. `627.26M`), issued instructions rose **+95.1M** (`654.5M → 749.6M`), **`imc_miss` (constant-cache miss) jumped 9.6× (`0.43 → 4.13`)**, and `math_pipe_throttle` + `not_selected` fell (`1.61 → 0.54`, `2.58 → 1.10`).
   - **Established (charge sweep, `sweep_k_T2000.txt`):** At matched clocks, the `8×8 ÷ 16×16` penalty was **flat at `1.50×–1.56×`** from `K=64` (768 B) through `K=1024` (12 KB), contradicting a simple cache-capacity overflow model (`K=16` at `0.3–0.5 ms` was overhead/jitter noise).
-  - **Established (block-shape test under `ncu`, `shape_T2000.txt`):** Under `__constant__` memory, all three **64-thread** shapes were slow (`8×8`: `11.33 ms`, `16×4`: `11.10 ms`, `32×2`: `11.52 ms`; `77–78%` occupancy), while all three **256-thread** shapes were fast (`8×32`: `7.99 ms`, `16×16`: `7.98 ms`, `32×8`: `7.98 ms`; `87–89%` occupancy). **64 threads/block**, not 8-wide warps, triggered the slowdown.
+  - **Established (block-shape test under `ncu`, `shape_T2000.txt`):** Under `__constant__` memory, all three **64-thread** shapes were slow (`8×8`: `11.33 ms`, `16×4`: `11.10 ms`, `32×2`: `11.52 ms`; `77–78%` occupancy), while all three **256-thread** shapes were fast (`8×32`: `7.99 ms`, `16×16`: `7.98 ms`, `32×8`: `7.98 ms`; `87–89%` occupancy). **64 threads/block**, not 8-wide warps, triggered the slowdown; this is consistent with a per-block effect (untested), whereas the flat charge sweep refutes a simple cache-capacity overflow model.
   - **Open question:** Why 64-thread blocks reading `__constant__` memory incur higher `imc_miss` stalls and extra issued instructions than 256-thread blocks is still unknown.
 - **Shared-memory tiling fix (`TILE_CHARGES = 256` — established):**
   Moving charges from `__constant__` to global memory + `__shared__ Charge s_charges[256]` in `src/field.cu` eliminated the 64-thread slowdown (`shape_T2000.txt`: `8×8` = `7.90 ms` at `99.32%` occupancy vs. `16×16` = `7.87 ms` at `99.43%` occupancy), removed the `4096`-charge limit (verified at `K=8192`), and passed `compute-sanitizer` with `0` errors.
@@ -197,9 +221,9 @@ at `N=65536` ranged from `0.0301` to `0.0551 ms`).
 - **Spectral leakage (`50.5 Hz` at `N=1000`):** Energy spread across **44–56 Hz**, with
   peaks at `50.00 Hz` (`0.6397`) and `51.00 Hz` (`0.6336`), while `120.00 Hz` stayed at
   `0.5000`.
-- **cuFFT beats a naive GPU DFT by >1,000× at `N=65536`:** Even after optimizing the
-  inner loop, `O(N²)` loses decisively to `O(N log N)` once `N` grows (`32.04 ms` vs.
-  `0.0301 ms`).
+- **cuFFT beats a naive GPU DFT by roughly 500 to 1,000× at `N=65536`:** Even after
+  optimizing the inner loop, `O(N²)` loses decisively to `O(N log N)` once `N` grows
+  (`32.04 ms` vs. `0.0301–0.0551 ms`).
 
 ## Roadmap
 
