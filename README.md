@@ -211,34 +211,36 @@ nvcc -O3 -arch=sm_75 -o field_live.exe src\field_live.cu -lopengl32 -luser32 -lg
 
 #### Flagship Studio edition (`src/field_studio.cu`)
 
-[src/field_studio.cu](src/field_studio.cu) unites Part 1 and Part 2 in one live widescreen
-studio (still zero external libraries beyond Windows SDK + CUDA + `cuFFT`):
+[src/field_studio.cu](src/field_studio.cu) unites Part 1 and Part 2 in a zero-overlap
+**Full Studio Workbench** (still zero external libraries beyond Windows SDK + CUDA + `cuFFT`):
+
+![studio_workbench](docs/studio_workbench.png)
 
 ```powershell
 nvcc -O3 -arch=sm_75 -o field_studio.exe src\field_studio.cu -lcufft -lopengl32 -luser32 -lgdi32
 .\field_studio.exe
 ```
 
+- **Zero-overlap docked workbench:** Dedicated scrollable **Left Control Rail** (transport
+  controls, 5 tool modes, 2×2 render shader selector, 4 draggable sliders with double-click
+  reset, and a direct 1-click 7-preset list) + docked **Bottom Telemetry Strip** (charge/probe
+  inspector, graticuled dual-channel oscilloscope, and live 512-point GPU `cuFFT` spectrum),
+  while the simulation viewport is isolated with `glViewport` + `glScissor`.
+- **Smart context mouse + explicit tool modes:** Hovering any charge or the green Probe
+  Antenna highlights it and switches the cursor so Left-drag moves it directly (Right-click
+  deletes or pins a charge, and selecting a charge exposes `[Pin]`, `[Flip +/-]`, and
+  `[Delete]` inspector actions); dragging empty space slingshots `+q`/`-q` with a live
+  velocity arrow and speed badge. Press `?` or `F1` for the in-app shortcuts modal.
 - **Magnetized plasma physics (`Boris Pusher`):** Shared-memory tiled symplectic Boris
-  integrator for **F** = q(**E** + **v** × **B**z) (`-`/`=` or toolbar `B-`/`B+`),
-  enabling cyclotron spirals and **E** × **B** Hall drift across a parallel-plate
-  capacitor.
+  integrator for **F** = q(**E** + **v** × **B**z) with a bipolar `B_z` slider, enabling
+  cyclotron spirals and **E** × **B** Hall drift across a parallel-plate capacitor.
 - **16,384 GPU flux-tracer sparks + 4 HDR modes (`1`–`4`):** RK2 bilinear flux sparks
   splatting into an HDR phosphor persistence buffer with ACES tonemapping, bilinear LIC,
   **3D Illuminated Potential Relief** (analytical normals from ∇V = −**E**), and vector
   phase + Maxwell energy density.
-- **Live Virtual Probe Antenna + GPU `cuFFT` dock (`Tab`, `Alt+Click`, `W`):** Samples
-  `(Ex(t), Ey(t), V(t))` at a draggable probe, plots a dual-channel oscilloscope, and
-  runs a live 512-point `cufftExecR2C` spectrum every frame with an interactive **Hann vs.
-  Rectangular window** toggle (`W`) to observe spectral leakage live.
-- **Camera & UI:** Aspect-correct widescreen view, cursor-centered scroll zoom, middle-drag
-  pan (`0` reset), clickable top toolbar, and 7 presets (*Binary Dipole*, *Quadrupole*,
-  *E×B Hall Capacitor*, *Cyclotron Bottle*, *Rutherford Beam*, *128 Plasma Vortex*,
-  *512 Galaxy Merger*).
-- **Verified on Quadro T2000 (`1120×820`):** `120.3 FPS` (`1.24 ms` CUDA) on Binary Dipole
-  (Flux+V), `86.8 FPS` (`4.98 ms`) on E×B Capacitor (LIC), `124.0 FPS` (`1.38 ms`) on
-  Rutherford Beam (3D Relief), `38.6 FPS` (`17.75 ms`) on 512 Galaxy Merger, and `0`
-  errors under `compute-sanitizer --tool memcheck`.
+- **Verified on Quadro T2000 (`1280×860` workbench, `1024×720` PBO):** `173.3 FPS`
+  (`0.79 ms` CUDA) on Binary Dipole (Flux+V), `137.2 FPS` (`1.40 ms` CUDA) on E×B Hall
+  Capacitor (3D Relief), and `0` errors under `compute-sanitizer --tool memcheck`.
 
 ## Part 2: Spectrum analyser (DFT vs. cuFFT)
 
